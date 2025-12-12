@@ -464,6 +464,65 @@ else:
 
         st.write("Compare page under construction.")
 
+        # --- SAS Assistant: Price Filter (drop into the SAS Assistant section) ---
+        st.subheader("🔎 SAS Assistant — Filter stocks by price")
+
+        # Inputs
+        max_price = st.number_input("Find stocks with current price less than (₹):", min_value=0.0, value=50.0, step=1.0)
+        max_symbols = st.number_input("Check at most this many symbols (for speed):", min_value=50, max_value=2000, value=500, step=50)
+        run_search = st.button("Find Stocks")
+
+        # Helper: cached single-symbol fetch to reduce repeated calls
+        @st.cache_data(ttl=60)  # cache each symbol price for 60 seconds
+        def fetch_symbol_price(symbol: str):
+            """Return float price or None on error for a single NSE symbol."""
+            try:
+                data = nse_eq(symbol)
+                price_info = data.get("priceInfo", {}) if data else {}
+                last = price_info.get("lastPrice", None)
+                if last is None:
+                    return None
+                return float(last)
+            except Exception:
+                return None
+
+        if run_search:
+            st.info(f"Searching symbols with price < ₹{max_price} (checking up to {max_symbols} symbols)...")
+            symbols = load_all_stocks()
+            # Limit symbol list for speed / rate limits
+            symbols_to_check = symbols[:int(max_symbols)]
+
+            results = []
+            progress = st.progress(0)
+            total = len(symbols_to_check)
+            checked = 0
+
+            for i, sym in enumerate(symbols_to_check):
+                price = fetch_symbol_price(sym)
+                if price is None:
+                    # skip symbols we couldn't fetch
+                    pass
+                else:
+                    if price < float(max_price):
+                        results.append({"stock_symbol": sym, "price": price})
+                checked += 1
+                # update progress
+                progress.progress(int((checked / total) * 100))
+
+            progress.empty()
+
+            if not results:
+                st.warning(f"No symbols found with price < ₹{max_price} in the checked set.")
+            else:
+                df_res = pd.DataFrame(results).sort_values("price")
+                st.success(f"Found {len(df_res)} symbols with price < ₹{max_price}")
+                st.dataframe(df_res, use_container_width=True)
+
+                # Offer CSV download
+                csv = df_res.to_csv(index=False).encode("utf-8")
+                st.download_button(label="Download results (CSV)", data=csv, file_name=f"stocks_lt_{int(max_price)}.csv", mime="text/csv")
+
+
         
         st.title("SAS DATABASE")
         def view_database():
